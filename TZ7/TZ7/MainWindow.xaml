@@ -1,0 +1,25 @@
+﻿<Window x:Class="TZ7.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:TZ7"
+        mc:Ignorable="d"
+        Title="MainWindow" Height="256" Width="154"
+        ResizeMode="NoResize">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="7*"/>
+            <ColumnDefinition Width="52*"/>
+        </Grid.ColumnDefinitions>
+        <Button x:Name="buttonclick" Content="Клик+1" HorizontalAlignment="Left" Margin="18,188,0,0" VerticalAlignment="Top" Width="114" Grid.ColumnSpan="2" Click="Button_Click"/>
+        <Button Content="-100" HorizontalAlignment="Left" Margin="78,163,0,0" VerticalAlignment="Top" Grid.Column="1" Click="Button_Click_2" Width="36"/>
+        <Button x:Name="button1" Content="-10" HorizontalAlignment="Left" Margin="63,122,0,0" VerticalAlignment="Top" Grid.Column="1" Width="51" Click="Button_Click_1"/>
+        <Label Content="Усиление&#xD;&#xA; клика" HorizontalAlignment="Left" Margin="18,112,0,0" VerticalAlignment="Top" Width="68" Height="40" Grid.ColumnSpan="2"/>
+        <Label x:Name="labelauto" Content="Автокликер&#xD;&#xA;(0)" HorizontalAlignment="Left" Margin="18,149,0,0" VerticalAlignment="Top" Width="78" Grid.ColumnSpan="2"/>
+        <Label x:Name="labelscore" Content="Счет:" HorizontalAlignment="Left" Margin="18,10,0,0" VerticalAlignment="Top" Width="126" Grid.ColumnSpan="2"/>
+
+
+
+    </Grid>
+</Window>

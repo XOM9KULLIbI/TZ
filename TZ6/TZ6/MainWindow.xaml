@@ -1,0 +1,23 @@
+﻿<Window x:Name="MainWindow1" x:Class="TZ6.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:TZ6"
+        mc:Ignorable="d"
+        Title="MainWindow" Height="800" Width="450" Closing="MainWindow1_Closing" ResizeMode="NoResize">
+    <Grid Width="450" Height="800">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="22*"/>
+            <RowDefinition Height="37*"/>
+            <RowDefinition Height="741*"/>
+        </Grid.RowDefinitions>
+        <Label x:Name="label1" Content="Вращайте барабан" Margin="142,228,0,0" RenderTransformOrigin="0.447,1.735" Grid.Row="2" FontSize="20" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+        <Button Content="Сгенерировать" HorizontalAlignment="Center" Margin="0,666,0,0" VerticalAlignment="Top" Width="200" Click="Button_Click" Grid.Row="2"/>
+        <MediaElement x:Name="BackgroundGif" HorizontalAlignment="Left" Grid.RowSpan="3"  LoadedBehavior="Manual"
+              UnloadedBehavior="Manual"
+              Stretch="UniformToFill"
+              MediaEnded="BackgroundGif_MediaEnded"/>
+
+    </Grid>
+</Window>
