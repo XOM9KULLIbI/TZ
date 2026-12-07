@@ -1,0 +1,187 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using WeifenLuo.WinFormsUI.Docking;
+
+/// <summary>
+/// Фильтр сообщений Windows, устраняющий случайное перетаскивание или отстыковку вкладок
+/// в DockPanel Suite при быстрых кликах по полоске вкладок.
+/// </summary>
+public class DockPanelTabFixFilter : IMessageFilter
+{
+    // Коды оконных сообщений Windows для левой кнопки и движения мыши
+    private const int WM_MOUSEMOVE = 0x0200;
+    private const int WM_LBUTTONDOWN = 0x0201;
+    private const int WM_LBUTTONUP = 0x0202;
+    private const int WM_LBUTTONDBLCLK = 0x0203;
+
+    // Минимальный сдвиг мыши в пикселях, после которого разрешается перетаскивание
+    private const int DragThresholdPixels = 14;
+
+    // Минимальное время удержания кнопки мыши (мс), чтобы отличить быстрый клик от перетягивания
+    private const int MinHoldTimeMs = 180;
+
+    private readonly DockPanel _dockPanel;
+    private readonly Stopwatch _holdStopwatch = new Stopwatch();
+
+    private Point _lastDownScreenPoint;   // Экранные координаты последнего нажатия на вкладку
+    private bool _isMouseDownOnStrip;     // Зажата ли левая кнопка мыши на полоске вкладок
+    private bool _dragStarted;            // Перешёл ли текущий клик в режим осознанного перетаскивания
+    private bool _isReplayingMouseDown;   // Флаг защиты от рекурсии при программной отправке сообщений
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    public DockPanelTabFixFilter(DockPanel dockPanel)
+    {
+        _dockPanel = dockPanel ?? throw new ArgumentNullException(nameof(dockPanel));
+    }
+
+    public bool PreFilterMessage(ref Message m)
+    {
+        // Пропускаем без обработки синтетические сообщения, отправленные самим фильтром
+        if (_isReplayingMouseDown)
+            return false;
+
+        // Реагируем только на интересующие нас события мыши
+        if (m.Msg != WM_LBUTTONDOWN &&
+            m.Msg != WM_LBUTTONUP &&
+            m.Msg != WM_LBUTTONDBLCLK &&
+            m.Msg != WM_MOUSEMOVE)
+        {
+            return false;
+        }
+
+        // Проверяем, что сообщение адресовано полоске вкладок внутри нашего DockPanel
+        Control ctrl = Control.FromHandle(m.HWnd);
+        bool isStrip = ctrl != null &&
+                       (ctrl.GetType().Name.Contains("Strip") || ctrl.GetType().Name.Contains("Tab")) &&
+                       IsChildOfDockPanel(ctrl);
+
+        if (!isStrip)
+        {
+            // Если кнопку отпустили за пределами полоски вкладок — сбрасываем состояние
+            if (m.Msg == WM_LBUTTONUP)
+                ResetState();
+
+            return false;
+        }
+
+        switch (m.Msg)
+        {
+            case WM_LBUTTONDOWN:
+                _isMouseDownOnStrip = true;
+                _dragStarted = false;
+                _lastDownScreenPoint = Control.MousePosition;
+                _holdStopwatch.Restart();
+
+                // Временно запрещаем DockPanel начинать перетаскивание во время обычного клика
+                _dockPanel.AllowEndUserDocking = false;
+                break;
+
+            case WM_LBUTTONUP:
+                // При отпускании кнопки возвращаем штатное поведение DockPanel
+                ResetState();
+                break;
+
+            case WM_LBUTTONDBLCLK:
+                Point currentPos = Control.MousePosition;
+                int dx = Math.Abs(currentPos.X - _lastDownScreenPoint.X);
+                int dy = Math.Abs(currentPos.Y - _lastDownScreenPoint.Y);
+
+                // Если второй быстрый клик произошёл в другом месте (по другой вкладке),
+                // блокируем DoubleClick (чтобы вкладка не вылетела в окно) и отправляем обычный клик
+                if (dx > 4 || dy > 4)
+                {
+                    _lastDownScreenPoint = currentPos;
+                    _isMouseDownOnStrip = true;
+                    _dragStarted = false;
+                    _holdStopwatch.Restart();
+                    _dockPanel.AllowEndUserDocking = false;
+
+                    _isReplayingMouseDown = true;
+                    try
+                    {
+                        SendMessage(m.HWnd, WM_LBUTTONDOWN, m.WParam, m.LParam);
+                    }
+                    finally
+                    {
+                        _isReplayingMouseDown = false;
+                    }
+                    return true;
+                }
+                break;
+
+            case WM_MOUSEMOVE:
+                if (_isMouseDownOnStrip && !_dragStarted && (Control.MouseButtons & MouseButtons.Left) == MouseButtons.Left)
+                {
+                    Point movePos = Control.MousePosition;
+                    int moveDx = Math.Abs(movePos.X - _lastDownScreenPoint.X);
+                    int moveDy = Math.Abs(movePos.Y - _lastDownScreenPoint.Y);
+
+                    // Если кнопка удерживается дольше MinHoldTimeMs И курсор сдвинулся дальше DragThresholdPixels —
+                    // разрешаем перетаскивание и перезапускаем захват мыши для DockPanel
+                    if (_holdStopwatch.ElapsedMilliseconds >= MinHoldTimeMs &&
+                        (moveDx >= DragThresholdPixels || moveDy >= DragThresholdPixels))
+                    {
+                        _dragStarted = true;
+                        _dockPanel.AllowEndUserDocking = true;
+
+                        // Переводим экранные координаты в клиентские координаты контрола вкладок
+                        Point clientPt = ctrl.PointToClient(movePos);
+                        IntPtr lParam = (IntPtr)((clientPt.Y << 16) | (clientPt.X & 0xFFFF));
+
+                        // Имитируем отпускание и новое нажатие, чтобы DockPanel подхватил перетаскивание
+                        _isReplayingMouseDown = true;
+                        try
+                        {
+                            SendMessage(m.HWnd, WM_LBUTTONUP, IntPtr.Zero, lParam);
+                            SendMessage(m.HWnd, WM_LBUTTONDOWN, (IntPtr)1, lParam);
+                        }
+                        finally
+                        {
+                            _isReplayingMouseDown = false;
+                        }
+                        return true;
+                    }
+
+                    // Пока условия перетаскивания не выполнены — блокируем передачу движения контролу
+                    return true;
+                }
+                break;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Сбрасывает состояние отслеживания мыши и возвращает разрешение на стыковку вкладок.
+    /// </summary>
+    private void ResetState()
+    {
+        _isMouseDownOnStrip = false;
+        _dragStarted = false;
+        _holdStopwatch.Reset();
+
+        if (!_dockPanel.IsDisposed)
+            _dockPanel.AllowEndUserDocking = true;
+    }
+
+    /// <summary>
+    /// Проверяет, принадлежит ли указанный контрол иерархии нашего DockPanel.
+    /// </summary>
+    private bool IsChildOfDockPanel(Control ctrl)
+    {
+        Control parent = ctrl;
+        while (parent != null)
+        {
+            if (parent == _dockPanel)
+                return true;
+
+            parent = parent.Parent;
+        }
+        return false;
+    }
+}
