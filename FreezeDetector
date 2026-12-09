@@ -2,9 +2,25 @@ using System;
 using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
-
+using System.Runtime.InteropServices;
 public class FreezeDetector : IDisposable
 {
+    // Добавьте это внутрь класса FreezeDetector:
+    private const int GWL_HWNDPARENT = -8;
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLong")]
+    private static extern IntPtr SetWindowLong32(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")]
+    private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    private static IntPtr SetOwnerWindow(IntPtr childHandle, IntPtr ownerHandle)
+    {
+        if (IntPtr.Size == 8)
+            return SetWindowLongPtr64(childHandle, GWL_HWNDPARENT, ownerHandle);
+        else
+            return SetWindowLong32(childHandle, GWL_HWNDPARENT, ownerHandle);
+    } 
     private readonly Control _mainControl;
     private readonly int _checkIntervalMs;
     private readonly int _freezeThresholdMs;
@@ -19,6 +35,17 @@ public class FreezeDetector : IDisposable
         _mainControl = mainControl;
         _checkIntervalMs = checkIntervalMs;
         _freezeThresholdMs = freezeThresholdMs;
+    }
+    private readonly IntPtr _mainWindowHandle;
+
+    public FreezeDetector(Control mainControl, int checkIntervalMs = 500, int freezeThresholdMs = 1500)
+    {
+        _mainControl = mainControl;
+        _checkIntervalMs = checkIntervalMs;
+        _freezeThresholdMs = freezeThresholdMs;
+
+        // Запоминаем Handle главного окна сразу при создании детектора
+        _mainWindowHandle = mainControl.Handle;
     }
 
     public void Start()
@@ -128,10 +155,16 @@ public class FreezeDetector : IDisposable
             Size = new Size(320, 90),
             FormBorderStyle = FormBorderStyle.None,
             StartPosition = FormStartPosition.CenterScreen,
-            TopMost = true,
+            // TopMost = true, <--- УБРАТЬ ЭТУ СТРОКУ
             ShowInTaskbar = false,
             BackColor = Color.FromArgb(45, 45, 48)
         };
+
+        // Привязываем плашку к главному окну через WinAPI
+        if (_mainWindowHandle != IntPtr.Zero)
+        {
+            SetOwnerWindow(form.Handle, _mainWindowHandle);
+        }
 
         var label = new Label
         {
@@ -146,6 +179,7 @@ public class FreezeDetector : IDisposable
         return form;
     }
 
+
     public void Dispose()
     {
         _cts.Cancel();
@@ -153,6 +187,7 @@ public class FreezeDetector : IDisposable
         _cts.Dispose();
     }
 }
+
 ////////////////////////////////////////////////
 
 
