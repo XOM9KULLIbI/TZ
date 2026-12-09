@@ -1,0 +1,170 @@
+using System;
+using System.Drawing;
+using System.Threading;
+using System.Windows.Forms;
+
+public class FreezeDetector : IDisposable
+{
+    private readonly Control _mainControl;
+    private readonly int _checkIntervalMs;
+    private readonly int _freezeThresholdMs;
+    private readonly CancellationTokenSource _cts = new CancellationTokenSource();
+
+    private Form _waitForm;
+    private ManualResetEventSlim _waitFormReady;
+    private bool _isFrozen = false;
+
+    public FreezeDetector(Control mainControl, int checkIntervalMs = 500, int freezeThresholdMs = 1500)
+    {
+        _mainControl = mainControl;
+        _checkIntervalMs = checkIntervalMs;
+        _freezeThresholdMs = freezeThresholdMs;
+    }
+
+    public void Start()
+    {
+        var monitorThread = new Thread(MonitorLoop)
+        {
+            IsBackground = true
+        };
+        monitorThread.Start();
+    }
+
+    private void MonitorLoop()
+    {
+        while (!_cts.Token.IsCancellationRequested)
+        {
+            // Ожидаем интервал проверки (можно прервать через токен при закрытии)
+            if (_cts.Token.WaitHandle.WaitOne(_checkIntervalMs))
+                break;
+
+            if (_mainControl.IsDisposed || !_mainControl.IsHandleCreated)
+                continue;
+
+            var pingCompleted = new ManualResetEventSlim(false);
+
+            try
+            {
+                _mainControl.BeginInvoke(new Action(() =>
+                {
+                    pingCompleted.Set();
+                }));
+            }
+            catch (InvalidOperationException)
+            {
+                // Главная форма уже закрывается
+                break;
+            }
+
+            try
+            {
+                bool respondedInTime = pingCompleted.Wait(_freezeThresholdMs, _cts.Token);
+
+                if (!respondedInTime && !_isFrozen)
+                {
+                    _isFrozen = true;
+                    ShowWaitBanner();
+
+                    // Ждем, пока главный поток освободится
+                    pingCompleted.Wait(_cts.Token);
+
+                    HideWaitBanner();
+                    _isFrozen = false;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            finally
+            {
+                pingCompleted.Dispose();
+            }
+        }
+    }
+
+    private void ShowWaitBanner()
+    {
+        _waitFormReady = new ManualResetEventSlim(false);
+
+        var uiThread = new Thread(() =>
+        {
+            _waitForm = CreateWaitForm();
+            _waitForm.Load += (s, e) => _waitFormReady.Set();
+            Application.Run(_waitForm);
+        });
+
+        uiThread.SetApartmentState(ApartmentState.STA);
+        uiThread.IsBackground = true;
+        uiThread.Start();
+
+        _waitFormReady.Wait();
+        _waitFormReady.Dispose();
+    }
+
+    private void HideWaitBanner()
+    {
+        if (_waitForm != null && !_waitForm.IsDisposed && _waitForm.IsHandleCreated)
+        {
+            try
+            {
+                _waitForm.BeginInvoke(new Action(() =>
+                {
+                    _waitForm.Close();
+                    _waitForm.Dispose();
+                }));
+            }
+            catch (InvalidOperationException)
+            {
+                // Окно уже закрыто
+            }
+        }
+    }
+
+    private Form CreateWaitForm()
+    {
+        var form = new Form
+        {
+            Size = new Size(320, 90),
+            FormBorderStyle = FormBorderStyle.None,
+            StartPosition = FormStartPosition.CenterScreen,
+            TopMost = true,
+            ShowInTaskbar = false,
+            BackColor = Color.FromArgb(45, 45, 48)
+        };
+
+        var label = new Label
+        {
+            Text = "Приложение выполняет сложную задачу.\nПожалуйста, подождите...",
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 10F),
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleCenter
+        };
+
+        form.Controls.Add(label);
+        return form;
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        HideWaitBanner();
+        _cts.Dispose();
+    }
+}
+////////////////////////////////////////////////
+
+
+
+ this.Load += (s, e) =>
+            {
+                // Проверка каждые 500 мс, плашка появится при задержке > 1.5 сек
+                _freezeDetector = new FreezeDetector(this, checkIntervalMs: 500, freezeThresholdMs: 1500);
+                _freezeDetector.Start();
+            };
+
+            this.FormClosing += (s, e) =>
+            {
+                _freezeDetector?.Dispose();
+            };
