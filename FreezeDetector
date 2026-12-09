@@ -1,27 +1,34 @@
 using System;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
-using System.Runtime.InteropServices;
+
 public class FreezeDetector : IDisposable
 {
-    // Добавьте это внутрь класса FreezeDetector:
-    private const int GWL_HWNDPARENT = -8;
+    private const uint GW_HWNDPREV = 3;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private static readonly IntPtr HWND_TOP = IntPtr.Zero;
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLong")]
-    private static extern IntPtr SetWindowLong32(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")]
-    private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
-    private static IntPtr SetOwnerWindow(IntPtr childHandle, IntPtr ownerHandle)
-    {
-        if (IntPtr.Size == 8)
-            return SetWindowLongPtr64(childHandle, GWL_HWNDPARENT, ownerHandle);
-        else
-            return SetWindowLong32(childHandle, GWL_HWNDPARENT, ownerHandle);
-    } 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
     private readonly Control _mainControl;
+    private readonly IntPtr _mainWindowHandle;
     private readonly int _checkIntervalMs;
     private readonly int _freezeThresholdMs;
     private readonly CancellationTokenSource _cts = new CancellationTokenSource();
@@ -35,16 +42,6 @@ public class FreezeDetector : IDisposable
         _mainControl = mainControl;
         _checkIntervalMs = checkIntervalMs;
         _freezeThresholdMs = freezeThresholdMs;
-    }
-    private readonly IntPtr _mainWindowHandle;
-
-    public FreezeDetector(Control mainControl, int checkIntervalMs = 500, int freezeThresholdMs = 1500)
-    {
-        _mainControl = mainControl;
-        _checkIntervalMs = checkIntervalMs;
-        _freezeThresholdMs = freezeThresholdMs;
-
-        // Запоминаем Handle главного окна сразу при создании детектора
         _mainWindowHandle = mainControl.Handle;
     }
 
@@ -61,7 +58,6 @@ public class FreezeDetector : IDisposable
     {
         while (!_cts.Token.IsCancellationRequested)
         {
-            // Ожидаем интервал проверки (можно прервать через токен при закрытии)
             if (_cts.Token.WaitHandle.WaitOne(_checkIntervalMs))
                 break;
 
@@ -79,7 +75,6 @@ public class FreezeDetector : IDisposable
             }
             catch (InvalidOperationException)
             {
-                // Главная форма уже закрывается
                 break;
             }
 
@@ -92,7 +87,6 @@ public class FreezeDetector : IDisposable
                     _isFrozen = true;
                     ShowWaitBanner();
 
-                    // Ждем, пока главный поток освободится
                     pingCompleted.Wait(_cts.Token);
 
                     HideWaitBanner();
@@ -143,42 +137,66 @@ public class FreezeDetector : IDisposable
             }
             catch (InvalidOperationException)
             {
-                // Окно уже закрыто
             }
         }
     }
 
     private Form CreateWaitForm()
     {
-        var form = new Form
+        var form = new NoActivateForm
         {
             Size = new Size(320, 90),
             FormBorderStyle = FormBorderStyle.None,
             StartPosition = FormStartPosition.CenterScreen,
-            // TopMost = true, <--- УБРАТЬ ЭТУ СТРОКУ
+            TopMost = false, // Отключаем глобальный TopMost
             ShowInTaskbar = false,
-            BackColor = Color.FromArgb(45, 45, 48)
+            BackColor = Color.FromArgb(255, 255, 255)
         };
-
-        // Привязываем плашку к главному окну через WinAPI
-        if (_mainWindowHandle != IntPtr.Zero)
-        {
-            SetOwnerWindow(form.Handle, _mainWindowHandle);
-        }
 
         var label = new Label
         {
             Text = "Приложение выполняет сложную задачу.\nПожалуйста, подождите...",
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI", 10F),
+            ForeColor = Color.Black,
+            Font = new Font("Sans Serif", 10F),
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleCenter
         };
-
         form.Controls.Add(label);
+
+        var zOrderTimer = new System.Windows.Forms.Timer { Interval = 100 };
+        zOrderTimer.Tick += (s, e) =>
+        {
+            if (_mainWindowHandle == IntPtr.Zero || !form.IsHandleCreated)
+                return;
+
+            // Если главное окно свернуто или скрыто — прячем плашку
+            bool shouldBeVisible = !IsIconic(_mainWindowHandle) && IsWindowVisible(_mainWindowHandle);
+            if (form.Visible != shouldBeVisible)
+            {
+                form.Visible = shouldBeVisible;
+            }
+
+            if (!shouldBeVisible)
+                return;
+
+            // Находим окно, которое в списке слоев Windows находится сразу НАД главным окном
+            IntPtr windowAboveMain = GetWindow(_mainWindowHandle, GW_HWNDPREV);
+
+            // Если наша плашка уже стоит ровно над главным окном — ничего не меняем
+            if (windowAboveMain == form.Handle)
+                return;
+
+            // Ставим плашку сразу ПОД тем окном, которое перекрывает главное окно
+            // (в итоге плашка оказывается ровно над главным окном, но под браузером)
+            IntPtr insertAfter = (windowAboveMain != IntPtr.Zero) ? windowAboveMain : HWND_TOP;
+            SetWindowPos(form.Handle, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        };
+
+        form.Load += (s, e) => zOrderTimer.Start();
+        form.FormClosed += (s, e) => zOrderTimer.Dispose();
+
         return form;
     }
-
 
     public void Dispose()
     {
@@ -186,7 +204,29 @@ public class FreezeDetector : IDisposable
         HideWaitBanner();
         _cts.Dispose();
     }
+
+    private class NoActivateForm : Form
+    {
+        private const int WS_EX_NOACTIVATE = 0x08000000;
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams baseParams = base.CreateParams;
+                baseParams.ExStyle |= WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+                return baseParams;
+            }
+        }
+    }
 }
+
 
 ////////////////////////////////////////////////
 
