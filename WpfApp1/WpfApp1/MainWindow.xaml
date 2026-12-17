@@ -1,0 +1,55 @@
+﻿<Window x:Class="WpfApp1.MainWindow"
+       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:WpfApp1.ViewModels"
+        Title="P2P Bruteforce Chat" Height="520" Width="600" Background="#1E1E1E" Foreground="White">
+
+    <Window.DataContext>
+        <vm:MainViewModel />
+    </Window.DataContext>
+
+    <Grid Margin="15">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <GroupBox Header="1. Мой сервер" Foreground="#4EC9B0" Margin="0,0,0,10" Padding="8">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Мой порт:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                <TextBox Text="{Binding MyPort}" Width="60" Margin="0,0,15,0"/>
+                <TextBlock Text="Мой пароль (4 цифры):" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                <TextBox Text="{Binding MySecretPassword}" Width="80" Margin="0,0,15,0"/>
+                <Button Content="Запустить сервер" Command="{Binding StartServerCommand}" Padding="10,3"/>
+            </StackPanel>
+        </GroupBox>
+
+        <GroupBox Grid.Row="1" Header="2. Атака на партнёра" Foreground="#CE9178" Margin="0,0,0,10" Padding="8">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="IP партнёра:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                <TextBox Text="{Binding PartnerIp}" Width="110" Margin="0,0,10,0"/>
+                <TextBlock Text="Порт:" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                <TextBox Text="{Binding PartnerPort}" Width="55" Margin="0,0,15,0"/>
+                <Button Content="Взломать чат" Command="{Binding HackCommand}" Background="#A31515" Foreground="White" Padding="10,3"/>
+                <TextBlock Text="{Binding CurrentGuess, StringFormat=' Перебор: {0}'}" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#DCDCAA"/>
+            </StackPanel>
+        </GroupBox>
+
+        <ListBox Grid.Row="2" ItemsSource="{Binding ChatMessages}" Background="#252526" Foreground="#D4D4D4" Margin="0,0,0,10"/>
+
+        <Grid Grid.Row="3" IsEnabled="{Binding IsChatUnlocked}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBox Text="{Binding MessageText, UpdateSourceTrigger=PropertyChanged}" Height="30" VerticalContentAlignment="Center" Margin="0,0,10,0">
+                <TextBox.InputBindings>
+                    <KeyBinding Key="Return" Command="{Binding SendMessageCommand}"/>
+                </TextBox.InputBindings>
+            </TextBox>
+            <Button Grid.Column="1" Content="Отправить" Command="{Binding SendMessageCommand}" Width="100"/>
+        </Grid>
+    </Grid>
+</Window>
